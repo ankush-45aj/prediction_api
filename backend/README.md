@@ -106,6 +106,13 @@ For fair-price requests, include crop, district, production cost, order
 quantity, and unit, for example: `Fair price for crop Tomato in district
 Nagpur, cost 20, quantity 5 kg`.
 
+General market-demand requests forecast across all crops and districts; they do
+not require choosing a crop or district. The Streamlit client supplies the
+project's `Buyer_Orders` history automatically. Direct API callers must include
+that history in `context.orders`. A crop-specific request such as `Banana
+prediction` uses the crop forecast and asks for a district if one is missing;
+`Banana prediction in Nashik` supplies both values.
+
 For requests whose inputs are arrays or full feature maps, send those through
 the optional `context` object rather than trying to put them into a sentence:
 

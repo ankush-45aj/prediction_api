@@ -35,6 +35,43 @@ TOOL_KEYWORDS: dict[str, tuple[str, ...]] = {
         "demand and price", "demand price", "crop forecast", "clearing price", "distribution",
     ),
 }
+SUPPORTED_CROPS = (
+    "Banana",
+    "Beans",
+    "Beetroot",
+    "Bitter Gourd",
+    "Bottle Gourd",
+    "Brinjal",
+    "Cabbage",
+    "Carrot",
+    "Cauliflower",
+    "Coconut",
+    "Cotton",
+    "Cucumber",
+    "Drumstick",
+    "Grapes",
+    "Green Chilli",
+    "Green Peas",
+    "Groundnut",
+    "Guava",
+    "Ladies Finger",
+    "Lemon",
+    "Maize",
+    "Mango",
+    "Onion",
+    "Paddy",
+    "Papaya",
+    "Potato",
+    "Pumpkin",
+    "Red Chilli",
+    "Ridge Gourd",
+    "Snake Gourd",
+    "Sugarcane",
+    "Tapioca",
+    "Tomato",
+    "Turmeric",
+    "Watermelon",
+)
 
 
 def _is_greeting(command: str) -> bool:
@@ -45,6 +82,13 @@ def _is_greeting(command: str) -> bool:
 
 def _service_list() -> list[str]:
     return [task.title for task in TASK_BY_KEY.values()]
+
+
+def _crop_from_command(command: str) -> str | None:
+    for crop in sorted(SUPPORTED_CROPS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(crop)}s?\b", command, flags=re.IGNORECASE):
+            return crop
+    return None
 
 
 def _number(value: Any) -> str:
@@ -128,6 +172,24 @@ def present_result(task_key: str, result: dict[str, Any]) -> dict[str, Any]:
 def retrieve_tools(command: str, limit: int = 3) -> list[ToolMatch]:
     """Return the most relevant tool contracts using a small lexical index."""
     normalized = command.casefold()
+    crop = _crop_from_command(normalized)
+    if crop and any(
+        word in normalized for word in ("prediction", "predict", "forecast", "demand")
+    ) and not any(
+        phrase in normalized
+        for phrase in (
+            "price",
+            "buyer",
+            "buyers",
+            "irrigation",
+            "fertigation",
+            "field monitoring",
+            "sensor",
+            "seasonal",
+        )
+    ):
+        return [ToolMatch("smart_crop_distribution_transparency", 100)]
+
     matches = []
     for key, phrases in TOOL_KEYWORDS.items():
         score = sum(len(phrase.split()) for phrase in phrases if phrase in normalized)
@@ -157,8 +219,18 @@ def _number_after(command: str, names: tuple[str, ...]) -> float | None:
 
 def extract_values(command: str, task_key: str) -> dict[str, Any]:
     """Extract only explicit, low-risk values; missing values become questions."""
-    crop = _named_text(command, ("crop", "crop name"))
+    crop = _crop_from_command(command) or _named_text(
+        command, ("crop", "crop name")
+    )
     district = _named_text(command, ("district", "location", "city"))
+    if district is None:
+        location = re.search(
+            r"\b(?:in|at)\s+([a-z][a-z .-]*?)(?=\s+(?:cost|quantity|grade|delivery|year)\b|[,.;]|$)",
+            command,
+            flags=re.IGNORECASE,
+        )
+        if location:
+            district = " ".join(location.group(1).split()).title()
     # Common compact form: "price for Tomato in Nashik".
     compact = re.search(r"\b(?:for|of)\s+([a-z][a-z -]+?)\s+in\s+([a-z][a-z -]+?)(?=[,.;]|$)", command, re.I)
     if compact:
@@ -249,11 +321,27 @@ def chat_response(
     values = {**extract_values(command, task_key), **(context or {})}
     missing = [field for field in REQUIRED_FIELDS[task_key] if field not in values]
     if missing:
+        if task_key == "market_demand_prediction" and missing == ["orders"]:
+            return {
+                "status": "clarification_needed",
+                "tool": task_key,
+                "route": f"/api/v1/{task_key.replace('_', '-')}",
+                "missing_fields": missing,
+                "provided_fields": values,
+                "message": (
+                    "I can forecast demand across all crops and districts without "
+                    "you choosing one. I need historical order records to run the "
+                    "forecast; provide them as JSON context or use the Streamlit "
+                    "client's project dataset."
+                ),
+                "example": example_command(task_key),
+            }
         return {
             "status": "clarification_needed",
             "tool": task_key,
             "route": f"/api/v1/{task_key.replace('_', '-')}",
             "missing_fields": missing,
+            "provided_fields": values,
             "message": f"I selected {TASK_BY_KEY[task_key].title}, but need: {', '.join(missing)}.",
             "example": example_command(task_key),
         }
